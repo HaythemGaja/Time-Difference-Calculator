@@ -4,8 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Time Difference Calculator</title>
-<!-- Link to the favicon file -->
-<link rel="icon" type="image/png" href="favicon.png">
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
@@ -246,17 +245,48 @@
         let rowCount = 0;
 
         function setTheme(theme) {
+            if (theme !== 'light' && theme !== 'dark' && theme !== 'auto') {
+                theme = 'auto';
+            }
             let effectiveTheme = theme;
             if (theme === 'auto') {
                 const hour = new Date().getHours();
                 effectiveTheme = (hour >= 6 && hour < 18) ? 'light' : 'dark';
             }
             document.documentElement.setAttribute('data-theme', effectiveTheme);
-            localStorage.setItem('calculatorTheme', theme);
+            try {
+                localStorage.setItem('calculatorTheme', theme);
+            } catch (e) {
+                // Storage unavailable (e.g. private browsing); theme still applies.
+            }
             document.querySelectorAll('.theme-switcher button').forEach(btn => {
                 btn.classList.remove('active');
             });
-            document.querySelector(`.theme-switcher button[data-theme='${theme}']`).classList.add('active');
+            const activeButton = document.querySelector(`.theme-switcher button[data-theme='${theme}']`);
+            if (activeButton) {
+                activeButton.classList.add('active');
+            }
+        }
+
+        function isValidDateString(dateStr) {
+            if (!/^\d{2}[A-Za-z]{3}(\d{2})?$/.test(dateStr)) {
+                return false;
+            }
+            const day = parseInt(dateStr.slice(0, 2), 10);
+            const monthName = dateStr.slice(2, 5).toLowerCase();
+            const daysInMonth = { jan: 31, feb: 28, mar: 31, apr: 30, may: 31, jun: 30, jul: 31, aug: 31, sep: 30, oct: 31, nov: 30, dec: 31 };
+            if (daysInMonth[monthName] === undefined) {
+                return false;
+            }
+            let maxDay = daysInMonth[monthName];
+            if (monthName === 'feb') {
+                const year = dateStr.length === 5 ? new Date().getFullYear() : 2000 + parseInt(dateStr.slice(5), 10);
+                const isLeapYear = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+                if (isLeapYear) {
+                    maxDay = 29;
+                }
+            }
+            return day >= 1 && day <= maxDay;
         }
 
         function validateInput(input, fieldName, row) {
@@ -277,7 +307,7 @@
                     isValid = (hours >= 0 && hours < 24 && minutes >= 0 && minutes < 60);
                 }
             } else if (fieldName === "startDate" || fieldName === "endDate") {
-                isValid = /^\d{2}[A-Za-z]{3}(\d{2})?$/.test(input);
+                isValid = isValidDateString(input);
             } else { // For differenceInDays
                 isValid = /^\d*$/.test(input);
             }
@@ -303,7 +333,8 @@
             const isValidStartDate = validateInput(startDate, "startDate", row);
             const isValidEndDate = validateInput(endDate, "endDate", row);
 
-            if (!isValidStartTime || !isValidEndTime || (!isValidDifferenceInDays && (!isValidStartDate || !isValidEndDate)) || (startDate && !isValidStartDate) || (endDate && !isValidEndDate)) {
+            const datesOverride = !!(startDate && endDate && isValidStartDate && isValidEndDate);
+            if (!isValidStartTime || !isValidEndTime || (startDate && !isValidStartDate) || (endDate && !isValidEndDate) || (!isValidDifferenceInDays && !datesOverride)) {
                 document.getElementById("totalYears" + row).innerText = "---";
                 document.getElementById("totalMonths" + row).innerText = "---";
                 document.getElementById("totalDays_dhm" + row).innerText = "---";
@@ -356,27 +387,32 @@
             }
 
             // --- Original D-H-M and H-M Calculation ---
-            let daysForTotalMinutes = 0;
+            const totalStartMinutes = startHours * 60 + startMinutes;
+            const totalEndMinutes = endHours * 60 + endMinutes;
+            let totalMinutes;
             if (startDate && endDate && isValidStartDate && isValidEndDate) {
                 const currentYear = new Date().getFullYear();
                 const startYear = startDate.length === 5 ? currentYear : "20" + startDate.slice(5);
                 const start = new Date(`${startDate.slice(2, 5)} ${startDate.slice(0, 2)}, ${startYear}`);
+                start.setHours(startHours, startMinutes);
                 const endYear = endDate.length === 5 ? currentYear : "20" + endDate.slice(5);
                 const end = new Date(`${endDate.slice(2, 5)} ${endDate.slice(0, 2)}, ${endYear}`);
-                daysForTotalMinutes = Math.floor((end - start) / (1000 * 60 * 60 * 24));
-            } else if (differenceInDays !== "") {
-                daysForTotalMinutes = parseInt(differenceInDays);
+                end.setHours(endHours, endMinutes);
+                // Elapsed minutes so DST transition days count their real 23h/25h.
+                totalMinutes = Math.round((end - start) / 60000);
+            } else {
+                let daysForTotalMinutes = 0;
+                if (differenceInDays !== "") {
+                    daysForTotalMinutes = parseInt(differenceInDays, 10);
+                }
+                totalMinutes = (daysForTotalMinutes * 24 * 60) + (totalEndMinutes - totalStartMinutes);
             }
 
-            const totalStartMinutes = startHours * 60 + startMinutes;
-            const totalEndMinutes = endHours * 60 + endMinutes;
-            const totalMinutes = (daysForTotalMinutes * 24 * 60) + (totalEndMinutes - totalStartMinutes);
-
-            const resultDays_dhm = Math.floor(totalMinutes / 1440);
-            const resultHours_dhm = Math.floor((totalMinutes % 1440) / 60);
+            const resultDays_dhm = Math.trunc(totalMinutes / 1440);
+            const resultHours_dhm = Math.trunc((totalMinutes % 1440) / 60);
             const resultMinutes_dhm = totalMinutes % 60;
 
-            const resultHours_hm = Math.floor(totalMinutes / 60);
+            const resultHours_hm = Math.trunc(totalMinutes / 60);
             const resultMinutes_hm = totalMinutes % 60;
 
             document.getElementById("totalDays_dhm" + row).innerText = resultDays_dhm;
@@ -393,11 +429,11 @@
             const newRow = document.createElement('tr');
             newRow.innerHTML = `
                 <td class="row-number">${rowCount}</td>
-                <td><input type="tel" id="startTime${rowCount}" placeholder="HHMM" oninput="this.value = this.value.replace(/[^0-9]/g, ''); calculateTime(${rowCount})" onfocus="this.select()" value="0000" maxlength="4"></td>
-                <td><input type="tel" id="endTime${rowCount}" placeholder="HHMM" oninput="this.value = this.value.replace(/[^0-9]/g, ''); calculateTime(${rowCount})" onfocus="this.select()" value="0000" maxlength="4"></td>
-                <td><input type="number" id="differenceInDays${rowCount}" placeholder="Days" oninput="calculateTime(${rowCount})" onfocus="this.select()" value="0"></td>
-                <td><input type="text" id="startDate${rowCount}" placeholder="DDMMM or DDMMMYY" oninput="calculateTime(${rowCount})" onfocus="this.select()"></td>
-                <td><input type="text" id="endDate${rowCount}" placeholder="DDMMM or DDMMMYY" oninput="calculateTime(${rowCount})" onfocus="this.select()"></td>
+                <td><input type="tel" id="startTime${rowCount}" placeholder="HHMM" aria-label="Start time, four digits HHMM" oninput="this.value = this.value.replace(/[^0-9]/g, ''); calculateTime(${rowCount})" onfocus="this.select()" value="0000" maxlength="4"></td>
+                <td><input type="tel" id="endTime${rowCount}" placeholder="HHMM" aria-label="End time, four digits HHMM" oninput="this.value = this.value.replace(/[^0-9]/g, ''); calculateTime(${rowCount})" onfocus="this.select()" value="0000" maxlength="4"></td>
+                <td><input type="number" id="differenceInDays${rowCount}" placeholder="Days" aria-label="Difference in days" oninput="calculateTime(${rowCount})" onfocus="this.select()" value="0"></td>
+                <td><input type="text" id="startDate${rowCount}" placeholder="DDMMM or DDMMMYY" aria-label="Start date, DDMMM or DDMMMYY" oninput="calculateTime(${rowCount})" onfocus="this.select()"></td>
+                <td><input type="text" id="endDate${rowCount}" placeholder="DDMMM or DDMMMYY" aria-label="End date, DDMMM or DDMMMYY" oninput="calculateTime(${rowCount})" onfocus="this.select()"></td>
                 <td class="breakdown-ym-cell"><span class="result-value" id="totalYears${rowCount}"></span></td>
                 <td class="breakdown-ym-cell"><span class="result-value" id="totalMonths${rowCount}"></span></td>
                 <td class="breakdown-dhm-cell"><span class="result-value" id="totalDays_dhm${rowCount}"></span></td>
@@ -414,7 +450,12 @@
             document.querySelectorAll('.theme-switcher button').forEach(btn => {
                 btn.addEventListener('click', () => setTheme(btn.getAttribute('data-theme')));
             });
-            const savedTheme = localStorage.getItem('calculatorTheme') || 'auto';
+            let savedTheme = 'auto';
+            try {
+                savedTheme = localStorage.getItem('calculatorTheme') || 'auto';
+            } catch (e) {
+                // Storage unavailable; fall back to auto.
+            }
             setTheme(savedTheme);
             for (let i = 0; i < 10; i++) {
                 addRow();
