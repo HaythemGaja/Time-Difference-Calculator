@@ -261,10 +261,12 @@
             }
             document.querySelectorAll('.theme-switcher button').forEach(btn => {
                 btn.classList.remove('active');
+                btn.setAttribute('aria-pressed', 'false');
             });
             const activeButton = document.querySelector(`.theme-switcher button[data-theme='${theme}']`);
             if (activeButton) {
                 activeButton.classList.add('active');
+                activeButton.setAttribute('aria-pressed', 'true');
             }
         }
 
@@ -289,16 +291,26 @@
             return day >= 1 && day <= maxDay;
         }
 
+        const MONTH_INDEX = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+
+        // Numeric constructor: string parsing of non-ISO dates is engine-dependent.
+        function parseEnteredDate(dateStr, hours, minutes) {
+            const year = dateStr.length === 5 ? new Date().getFullYear() : 2000 + parseInt(dateStr.slice(5), 10);
+            const day = parseInt(dateStr.slice(0, 2), 10);
+            return new Date(year, MONTH_INDEX[dateStr.slice(2, 5).toLowerCase()], day, hours, minutes);
+        }
+
         function validateInput(input, fieldName, row) {
             let isValid = true;
             const element = document.getElementById(fieldName + row);
 
             if ((fieldName === "startDate" || fieldName === "endDate") && input === "") {
                 element.classList.remove("invalid");
+                element.removeAttribute("aria-invalid");
                 return true;
             }
             if (fieldName === "startTime" || fieldName === "endTime") {
-                if (input === "" || /^\d+$/.test(input) === false) {
+                if (input === "" || input.length > 4 || /^\d+$/.test(input) === false) {
                     isValid = false;
                 } else {
                     const timeStr = input.padStart(4, '0');
@@ -309,13 +321,15 @@
             } else if (fieldName === "startDate" || fieldName === "endDate") {
                 isValid = isValidDateString(input);
             } else { // For differenceInDays
-                isValid = /^\d*$/.test(input);
+                isValid = /^\d*$/.test(input) && (input === "" || Number.isSafeInteger(parseInt(input, 10)));
             }
 
             if (isValid) {
                 element.classList.remove("invalid");
+                element.removeAttribute("aria-invalid");
             } else {
                 element.classList.add("invalid");
+                element.setAttribute("aria-invalid", "true");
             }
             return isValid;
         }
@@ -354,14 +368,8 @@
 
             // --- New Years & Months Calculation ---
             if (startDate && endDate && isValidStartDate && isValidEndDate) {
-                const currentYear = new Date().getFullYear();
-                const startYearText = startDate.length === 5 ? currentYear : "20" + startDate.slice(5);
-                const startDateTime = new Date(`${startDate.slice(2, 5)} ${startDate.slice(0, 2)}, ${startYearText}`);
-                startDateTime.setHours(startHours, startMinutes);
-
-                const endYearText = endDate.length === 5 ? currentYear : "20" + endDate.slice(5);
-                const endDateTime = new Date(`${endDate.slice(2, 5)} ${endDate.slice(0, 2)}, ${endYearText}`);
-                endDateTime.setHours(endHours, endMinutes);
+                const startDateTime = parseEnteredDate(startDate, startHours, startMinutes);
+                const endDateTime = parseEnteredDate(endDate, endHours, endMinutes);
 
                 if (endDateTime < startDateTime) {
                     document.getElementById("totalYears" + row).innerText = 0;
@@ -391,13 +399,8 @@
             const totalEndMinutes = endHours * 60 + endMinutes;
             let totalMinutes;
             if (startDate && endDate && isValidStartDate && isValidEndDate) {
-                const currentYear = new Date().getFullYear();
-                const startYear = startDate.length === 5 ? currentYear : "20" + startDate.slice(5);
-                const start = new Date(`${startDate.slice(2, 5)} ${startDate.slice(0, 2)}, ${startYear}`);
-                start.setHours(startHours, startMinutes);
-                const endYear = endDate.length === 5 ? currentYear : "20" + endDate.slice(5);
-                const end = new Date(`${endDate.slice(2, 5)} ${endDate.slice(0, 2)}, ${endYear}`);
-                end.setHours(endHours, endMinutes);
+                const start = parseEnteredDate(startDate, startHours, startMinutes);
+                const end = parseEnteredDate(endDate, endHours, endMinutes);
                 // Elapsed minutes so DST transition days count their real 23h/25h.
                 totalMinutes = Math.round((end - start) / 60000);
             } else {

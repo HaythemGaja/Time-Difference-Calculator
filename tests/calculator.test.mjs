@@ -18,14 +18,18 @@ const scriptSource = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 function makeElement() {
   const classes = new Set();
+  const attrs = {};
   return {
-    value: '', innerText: '', innerHTML: '',
+    value: '', innerText: '', innerHTML: '', attrs,
     classList: {
       add: c => classes.add(c),
       remove: c => classes.delete(c),
       contains: c => classes.has(c),
     },
-    setAttribute() {}, getAttribute() { return null; }, addEventListener() {},
+    setAttribute(k, v) { attrs[k] = v; },
+    removeAttribute(k) { delete attrs[k]; },
+    getAttribute(k) { return attrs[k] ?? null; },
+    addEventListener() {},
   };
 }
 
@@ -238,6 +242,93 @@ test('setTheme still works when storage throws', () => {
   const { ctx, documentElement } = loadApp({ throwingStorage: true });
   assert.doesNotThrow(() => ctx.setTheme('dark'));
   assert.equal(documentElement.attrs['data-theme'], 'dark');
+});
+
+test('time longer than four digits is invalid instead of truncated', () => {
+  const { ctx, getEl, setupRow, out } = loadApp();
+  for (const t of ['12345', '00000', '123456']) {
+    assert.equal(ctx.validateInput(t, 'startTime', 1), false, t);
+    assert.equal(getEl('startTime1').classList.contains('invalid'), true, t);
+  }
+  // Four digits and shorter (padStart convention) stay valid.
+  assert.equal(ctx.validateInput('1234', 'startTime', 1), true);
+  assert.equal(ctx.validateInput('900', 'startTime', 1), true);
+  setupRow(1, { st: '12345', et: '0100' });
+  ctx.calculateTime(1);
+  assert.equal(out(1, 'totalDays_dhm'), '---');
+});
+
+test('Diff-in-Days beyond the safe-integer range is invalid', () => {
+  const { ctx, setupRow, out } = loadApp();
+  for (const d of ['999999999999999999999999', '9999999999999999', '9007199254740992']) {
+    assert.equal(ctx.validateInput(d, 'differenceInDays', 1), false, d);
+  }
+  assert.equal(ctx.validateInput('9007199254740991', 'differenceInDays', 1), true);
+  setupRow(1, { st: '0000', et: '0100', diff: '999999999999999999999999' });
+  ctx.calculateTime(1);
+  assert.equal(out(1, 'totalDays_dhm'), '---');
+  assert.equal(out(1, 'totalHours_hm'), '---');
+  // Leading zeros still parse to their small value.
+  assert.equal(ctx.validateInput('00000000000000000005', 'differenceInDays', 1), true);
+  setupRow(2, { st: '0000', et: '0100', diff: '00000000000000000005' });
+  ctx.calculateTime(2);
+  assert.equal(out(2, 'totalDays_dhm'), '5');
+  assert.equal(out(2, 'totalHours_hm'), '121');
+});
+
+test('parseEnteredDate builds the entered local date and time numerically', () => {
+  const { ctx } = loadApp();
+  const d = ctx.parseEnteredDate('12JUN25', 13, 45);
+  assert.equal(d.getFullYear(), 2025);
+  assert.equal(d.getMonth(), 5);
+  assert.equal(d.getDate(), 12);
+  assert.equal(d.getHours(), 13);
+  assert.equal(d.getMinutes(), 45);
+  assert.equal(d.getSeconds(), 0);
+  const noYear = ctx.parseEnteredDate('01jan', 0, 0);
+  assert.equal(noYear.getFullYear(), new Date().getFullYear());
+  // Nonexistent DST-gap time rolls forward, as the old setHours form did.
+  assert.equal(ctx.parseEnteredDate('09mar25', 2, 30).getHours(), 3);
+  // One definition plus four call sites (both dates, both blocks); no string date parsing left.
+  assert.equal(html.split('parseEnteredDate(').length - 1, 5);
+  assert.equal(html.includes('${startDate.slice(2, 5)}'), false);
+});
+
+test('numeric construction preserves year-boundary and leap-day spans', () => {
+  const { ctx, setupRow, out } = loadApp();
+  setupRow(1, { sd: '31Dec25', ed: '01Jan26' });
+  ctx.calculateTime(1);
+  assert.equal(out(1, 'totalYears'), '0');
+  assert.equal(out(1, 'totalMonths'), '0');
+  assert.equal(out(1, 'totalDays_dhm'), '1');
+  assert.equal(out(1, 'totalHours_hm'), '24');
+  setupRow(2, { sd: '28Feb24', ed: '01Mar24' });
+  ctx.calculateTime(2);
+  assert.equal(out(2, 'totalDays_dhm'), '2');
+  assert.equal(out(2, 'totalHours_hm'), '48');
+});
+
+test('invalid fields carry aria-invalid and clear when fixed', () => {
+  const { ctx, getEl } = loadApp();
+  assert.equal(ctx.validateInput('31feb25', 'startDate', 1), false);
+  assert.equal(getEl('startDate1').attrs['aria-invalid'], 'true');
+  assert.equal(ctx.validateInput('28feb25', 'startDate', 1), true);
+  assert.equal(getEl('startDate1').attrs['aria-invalid'], undefined);
+  assert.equal(ctx.validateInput('2400', 'startTime', 1), false);
+  assert.equal(getEl('startTime1').attrs['aria-invalid'], 'true');
+  assert.equal(ctx.validateInput('', 'startDate', 1), true);
+  assert.equal(getEl('startDate1').attrs['aria-invalid'], undefined);
+});
+
+test('setTheme marks the active button aria-pressed', () => {
+  const { ctx, buttons } = loadApp();
+  ctx.setTheme('dark');
+  assert.equal(buttons[0].attrs['aria-pressed'], 'false');
+  assert.equal(buttons[1].attrs['aria-pressed'], 'true');
+  assert.equal(buttons[2].attrs['aria-pressed'], 'false');
+  ctx.setTheme('bogus');
+  assert.equal(buttons[2].attrs['aria-pressed'], 'true');
+  assert.equal(buttons[1].attrs['aria-pressed'], 'false');
 });
 
 test('page has no broken favicon reference', () => {

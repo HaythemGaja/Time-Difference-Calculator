@@ -190,3 +190,156 @@ suite above pins the same behaviors.
   not exercised.
 - No emulator was started (per instructions), and no network-dependent
   behavior (Google Fonts) was tested.
+
+## Second fresh-eyes pass
+
+Scope: same two files (`index.html`, `tests/calculator.test.mjs`). The
+first-pass fixes and the first-pass found-not-fixed owner decisions were
+not redone. No redesign, no new features, no layout or visible content
+changes, and no removals in this pass. Two invisible additions
+(`aria-invalid`, `aria-pressed`) are disclosed below.
+
+### Fixes applied
+
+#### 1. Engine-dependent date string parsing replaced with numeric construction
+
+- Before: both calculation blocks built dates with
+  `new Date("jun 12, 2025")` (lowercase month, non-ISO format). Parsing
+  of non-ISO date strings is implementation-defined, and the duplicated
+  code appeared in both the Y-M and the D-H-M blocks. The first pass
+  flagged cross-engine behavior as unverified.
+- Fix: one helper, `parseEnteredDate(dateStr, hours, minutes)`, returns
+  `new Date(year, MONTH_INDEX[month], day, hours, minutes)`. It replaces
+  all four construction sites (both dates in both blocks). The month
+  name is lowercased inside the helper, and 5-character dates still use
+  the current year.
+- After: same results in Node/V8, including DST gap rollover from 02:30
+  to 03:30 on 09Mar25. Plainly: no failing engine is available on this
+  machine, and V8 parsed the old form correctly, so this is portability
+  hardening with equivalence pinned by tests, not a reproduced crash.
+  The 3000-case fuzz below matched an independent numeric-constructor
+  oracle before and after the change.
+
+#### 2. Time strings longer than four digits were silently truncated
+
+- Before: validation checked only the first four characters (via
+  `padStart` and substrings). Probe: `12345` and `00000` validated and
+  computed as 12:34 and 00:00, while `99999` was invalid only because
+  its first four digits were 99:99.
+- Fix: `validateInput` now rejects time input longer than four
+  characters. One to four digits still validate, so the `padStart`
+  convention (for example `900` means 09:00) is unchanged.
+- Note: `maxlength="4"` already blocks typing and paste in browsers, so
+  the truncated path needed a programmatic or autofill value. Validation
+  now matches the field constraint for every value source.
+
+#### 3. Diff. in Days beyond the safe-integer range produced exponential garbage
+
+- Before: probe with no dates entered showed `999999999999999999999999`
+  rendering as `1.0000000000000001e+24` days and `2.4e+25` hours, and
+  `9999999999999999` silently rounding to `10000000000000000`.
+- Fix: the Diff. in Days check now also requires
+  `Number.isSafeInteger(parseInt(input, 10))`, with empty input still
+  valid. The threshold is representability, not an invented cap: beyond
+  `2^53 - 1`, `parseInt` cannot represent the entered value at all.
+- After: values above the safe range mark the field invalid and show
+  `---`. `9007199254740991` still validates, and leading zeros still
+  work (`00000000000000000005` computes as 5 days).
+
+#### 4. Invalid fields now carry `aria-invalid`
+
+- Before: an invalid field was shown only by its red border. Assistive
+  technology received no invalid state.
+- Fix: `validateInput` sets `aria-invalid="true"` on invalid fields and
+  removes the attribute when the field becomes valid or is emptied.
+  Attribute only; nothing visible changes.
+
+#### 5. The active theme button now carries `aria-pressed`
+
+- Before: the active Light, Dark, or Auto button was shown only by color.
+- Fix: `setTheme` sets `aria-pressed="false"` on every theme button and
+  `"true"` on the active one, including the auto fallback for unknown
+  stored values. Attribute only; nothing visible changes.
+
+### Found, not fixed (owner decision needed)
+
+1. **Near-limit Diff. in Days values still lose minute precision.**
+   Values up to `2^53 - 1` days validate (fix 3), but
+   `totalMinutes = days * 24 * 60` then exceeds the safe-integer range,
+   so float spacing exceeds one minute and the low digits of the result
+   are approximate. Mechanism: float arithmetic in the Diff. in Days
+   path. Only values above roughly `6e12` days (about 17 billion years)
+   are affected. Choosing a lower product cap is a product convention.
+2. **Times inside the DST gap roll forward.** Entering 02:30 on
+   09Mar25 computes as 03:30, a 30-minute span to 04:00. This restates
+   first-pass found-not-fixed item 7. The numeric construction in fix 1
+   keeps the same rollover, now pinned by a unit test.
+3. **A single entered date is silently ignored.** With only a start or
+   only an end date, the calculator falls back to the Diff. in Days path
+   and Y-M shows `---`, with no indication that one date had no effect.
+   Mechanism: the date path requires both dates to be present. Whether
+   to warn is an owner choice; no message was added.
+
+### Restated as correct (new evidence in this pass)
+
+- A 3000-case fuzz against an independent oracle (numeric `Date`
+  construction, biased toward the March and November 2025 DST weekends,
+  `America/New_York`): D-H-M and H-M parts summed to the oracle elapsed
+  minutes in every case, and Y-M years were never negative with months
+  always in 0 to 11. Result was 0 mismatches both before and after
+  fix 1. The probe script lived in `/tmp` and is not part of the tree.
+- Strict date shape confirmed by probe: spaces, a one-digit day, a
+  four-digit year, and `12Sept25` are invalid and show `---`, matching
+  the `DDMMM or DDMMMYY` placeholder. Mixed case (`12JUN25`, `12jUn25`)
+  is valid.
+- In the stub harness, `5e2`, `+5`, and space-padded Diff. in Days
+  values are rejected by the digit check. Whether a real number input
+  can present those `.value` forms is unverified (see below).
+- All 19 first-pass tests still pass with unchanged assertions. The
+  test stub's element factory was extended to record attributes, which
+  the two `aria-*` tests use.
+
+## Second-pass tests
+
+Six tests were added, for a total of 25. New coverage: time length over
+four digits (invalid plus `---`, and short forms still valid), Diff. in
+Days safe-integer boundary (invalid above, valid at `2^53 - 1`, leading
+zeros compute), `parseEnteredDate` components (including uppercase
+month, 5-character current year, and DST-gap rollover) plus a source
+check that no string date construction remains, year-boundary and
+leap-day spans through the numeric path, `aria-invalid` set and clear,
+and theme button `aria-pressed` including the bogus-value fallback.
+
+Run from the repo root (`Time-Difference-Calculator/`):
+
+```
+node --test tests/calculator.test.mjs
+```
+
+Exact result on this machine (Node v24.21.0):
+
+```
+tests 25
+pass 25
+fail 0
+skipped 0
+```
+
+There is still no build command: the app is one static HTML file.
+
+## Second-pass unverified (plainly)
+
+- The page was still **not opened in a real browser**. Rendering,
+  `aria-*` behavior with a screen reader, real `oninput` events,
+  number-input `.value` serialization for forms such as `5e2`, the
+  `maxlength` paste and autofill paths, and mobile layout remain
+  unverified. Logic was verified in Node against a DOM stub only.
+- The old string-parsing failure was **not reproduced on any engine
+  here**: only Node/V8 is available, and it parsed the old form
+  correctly. Fix 1 rests on the specification distinction (the numeric
+  constructor is standardized; non-ISO string parsing is not), plus
+  V8 equivalence evidence from the fuzz and the suite.
+- DST evidence remains Node under `America/New_York` with the real 2025
+  US transition dates. Other zones were not exercised.
+- No emulator was started, no network behavior was tested, and no git
+  commands were run in this pass either.
