@@ -378,8 +378,10 @@
                     let years = endDateTime.getFullYear() - startDateTime.getFullYear();
                     let months = endDateTime.getMonth() - startDateTime.getMonth();
                     let days = endDateTime.getDate() - startDateTime.getDate();
-                    let hours = endDateTime.getHours() - startDateTime.getHours();
-                    let minutes = endDateTime.getMinutes() - startDateTime.getMinutes();
+                    // Entered wall times, not the constructed Dates': a DST-gap entered
+                    // time rolls forward inside the Date and would borrow a month here.
+                    let hours = endHours - startHours;
+                    let minutes = endMinutes - startMinutes;
 
                     if (minutes < 0) { hours--; }
                     if (hours < 0) { days--; }

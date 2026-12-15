@@ -345,3 +345,41 @@ test('generated inputs carry aria-labels', () => {
   assert.ok(appendedRows[0].innerHTML.includes('id="startTime1"'));
   assert.ok(appendedRows[0].innerHTML.includes('aria-label="Start time'));
 });
+
+test('Y-M uses entered wall times when the start falls in the DST gap', () => {
+  const { ctx, setupRow, out } = loadApp();
+  // 02:30 on 09Mar25 does not exist in America/New_York (clocks jump 02:00->03:00),
+  // so the constructed Date reads 03:30. Y-M must still compare the entered
+  // labels: identical labels one month apart are 1 month, as for the real
+  // 01:30 control below. Elapsed D-H-M is unchanged (743h either way).
+  setupRow(1, { st: '0230', et: '0230', sd: '09Mar25', ed: '09Apr25' });
+  ctx.calculateTime(1);
+  assert.equal(out(1, 'totalMonths'), '1');
+  assert.equal(out(1, 'totalHours_hm'), '743');
+  setupRow(2, { st: '0130', et: '0130', sd: '09Mar25', ed: '09Apr25' });
+  ctx.calculateTime(2);
+  assert.equal(out(2, 'totalMonths'), '1');
+  // Control: a real 03:30 start to 02:30 still borrows, so Y-M stays 0 months.
+  setupRow(3, { st: '0330', et: '0230', sd: '09Mar25', ed: '09Apr25' });
+  ctx.calculateTime(3);
+  assert.equal(out(3, 'totalMonths'), '0');
+});
+
+test('Y-M uses entered wall times when the end falls in the DST gap', () => {
+  const { ctx, setupRow, out } = loadApp();
+  // Entered labels 02:45 -> 02:30 are 15 minutes short of a month, so the
+  // borrow gives 0 months even though the constructed end reads 03:30.
+  setupRow(1, { st: '0245', et: '0230', sd: '09Feb25', ed: '09Mar25' });
+  ctx.calculateTime(1);
+  assert.equal(out(1, 'totalMonths'), '0');
+  // Identical entered labels give 1 month.
+  setupRow(2, { st: '0230', et: '0230', sd: '09Feb25', ed: '09Mar25' });
+  ctx.calculateTime(2);
+  assert.equal(out(2, 'totalMonths'), '1');
+});
+
+test('README documents how to open the app and run the tests', () => {
+  const readme = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'README.md'), 'utf8');
+  assert.ok(readme.includes('index.html'));
+  assert.ok(readme.includes('node --test tests/calculator.test.mjs'));
+});

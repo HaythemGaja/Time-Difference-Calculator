@@ -343,3 +343,151 @@ There is still no build command: the app is one static HTML file.
   US transition dates. Other zones were not exercised.
 - No emulator was started, no network behavior was tested, and no git
   commands were run in this pass either.
+
+## Third pass (targeted: clean checkout, README, time zone/DST)
+
+Scope: the three named themes only. First- and second-pass fixes and
+owner decisions were not redone. Changes: two lines in `index.html`
+(plus a two-line comment), three tests, and a new `README.md`. No
+redesign, no new features, no layout or visible content changes, and
+no removals.
+
+### Fix 1. Y-M borrowed a month for entered times inside the DST gap
+
+- Before: the Y-M block compared `getHours()`/`getMinutes()` of the
+  constructed Dates. For an entered time that does not exist (the
+  spring-forward gap), the constructed Date rolls forward, so Y-M
+  compared the rolled label instead of the entered one. App-level
+  probe evidence (real `calculateTime`, before):
+  - America/New_York, `09Mar25 0230 -> 09Apr25 0230`: Y-M `0, 0`,
+    while the identical-label control `0130 -> 0130` gave Y-M `0, 1`
+    and both gave D-H-M `30, 23, 0` (743 elapsed hours).
+  - Asia/Beirut, `30Mar25 0000 -> 30Apr25 0000` (default times;
+    Beirut springs forward at midnight): Y-M `0, 0`, while the same
+    entry in Europe/London gave Y-M `0, 1` with the same 743 hours.
+  - America/Havana, `09Mar25 0000 -> 09Apr25 0000`: Y-M `0, 0`.
+  - America/Santiago, `07Sep25 0000 -> 07Oct25 0000`: Y-M `0, 0`.
+  - End-gap form, America/New_York `09Feb25 0245 -> 09Mar25 0230`:
+    Y-M `0, 1`, although the entered labels are 15 minutes short of
+    a month and the borrow therefore gives 0 months.
+- Fix: the Y-M hours/minutes now use the already-parsed entered
+  `startHours`/`startMinutes`/`endHours`/`endMinutes`. Years, months,
+  and days still come from the constructed Dates, and the
+  end-before-start clamp still compares the constructed instants.
+  For every existent local time the entered and constructed labels
+  are the same, so nothing changes outside the gap.
+- After: all five probe spans above give the entered-label result
+  (`0, 1` for identical labels one month apart in every probed zone;
+  `0, 0` for the 15-minutes-short end-gap span). Controls are
+  unchanged: a real `0330 -> 0230` month span still borrows to
+  `0, 0` in all five zones, and every probed D-H-M/H-M value is
+  identical before and after. Elapsed results for gap times keep
+  the pass-2 pinned roll-forward semantics; only the Y-M calendar
+  comparison changed.
+
+### Fix 2. No README: clean checkout had no run or test instructions
+
+- Before: the tree held only `index.html`, `CHANGES-EMBER.md`, and
+  `tests/`. The only place stating how to run the tests was this
+  log (and a comment at the top of the test file); nothing stated
+  how to open the app or what the date/time conventions mean.
+- Fix: added `README.md` stating only verified behaviour: open
+  `index.html` directly or serve the folder statically, no build
+  step or dependencies, Google Fonts with a sans-serif fallback,
+  the input formats (including the left-padded short-time forms,
+  checked at app level: `900 -> 1000` and `30 -> 130` both compute
+  one hour), the `20YY` and current-year conventions, the
+  both-dates override and single-date behaviour, elapsed D-H-M/H-M
+  including 23h/25h (and 23.5h/24.5h) transition days, the
+  gap roll-forward and fall-back first-occurrence rules, the
+  `06:00-18:00` auto theme, and the exact test command.
+- Clean-checkout evidence: a fresh copy of the tree in `/tmp`
+  (outside the repo) passed the suite via an absolute path from a
+  different working directory under `env -i`, passed bare
+  `node --test` discovery inside the copy, and served
+  `index.html` (HTTP 200, 23360 bytes, title present) and
+  `README.md` (HTTP 200) from a local static server. There is no
+  build command to run because the app is one static file.
+
+### Found, not fixed (with mechanism)
+
+1. **Repeated fall-back times use the first occurrence.** Probe,
+   America/New_York: `02Nov25 0130 -> 0230` computes 2 elapsed
+   hours (01:30 taken as the EDT occurrence) and `0030 -> 0130`
+   computes 1 hour. There is no input to choose the second
+   occurrence, so any change needs a new control or a warning,
+   which is beyond this pass. The behaviour is now documented in
+   the README.
+2. **Gap times keep their roll-forward elapsed result.** Probe:
+   America/New_York `09Mar25 0230 -> 0400` is 30 elapsed minutes;
+   Australia/Lord_Howe `05Oct25 0215 -> 0300` is 15 minutes. This
+   restates pass-1 item 7 and pass-2 item 2 for the elapsed
+   columns; fix 1 above changes only the Y-M label comparison.
+3. **Midnight-transition zones put the 23h day on the following
+   leg.** Probe: in America/Havana, America/Santiago, and
+   Asia/Beirut (transitions at 00:00), the default-times spans
+   give prev-day to transition-day 24h and transition-day to
+   next-day 23h, because the entered 00:00 on the transition day
+   constructs as 01:00. The constructed-day lengths themselves
+   are correct in every probed zone (New York 23h/25h, Lord Howe
+   23.5h/24.5h, Chatham 23h/25h), and no valid entered date in the
+   2025 scan constructed to a different calendar date. No change
+   beyond fix 1; the README documents the elapsed rule.
+4. **Owner conventions from passes 1-2 were not redone:** `20YY`
+   years, current-year no-year dates, Y-M month-end borrow
+   convention, a single entered date being ignored, and the
+   end-before-start Y-M clamp. They are now stated in the README
+   as the current behaviour instead of only in this log.
+
+### Third-pass tests
+
+Three tests added (28 total): Y-M with a start in the DST gap
+(identical entered labels give 1 month, existent 01:30 control
+gives 1 month, real 03:30 start still borrows to 0, elapsed
+743h pinned), Y-M with an end in the DST gap (15-minutes-short
+entered labels give 0 months, identical labels give 1 month),
+and a README test asserting `README.md` exists and names
+`index.html` and the test command. Before the fixes the suite
+read `tests 28, pass 25, fail 3` (start-gap months actual `0`
+expected `1`; end-gap actual `1` expected `0`; README missing).
+
+Run from the repo root (`Time-Difference-Calculator/`):
+
+```
+node --test tests/calculator.test.mjs
+```
+
+Exact result on this machine (Node v24.21.0), in the tree and in
+the clean `/tmp` copy alike:
+
+```
+tests 28
+pass 28
+fail 0
+skipped 0
+```
+
+The suite sets `process.env.TZ = 'America/New_York'` itself; it
+also passed here with `TZ=Pacific/Kiritimati` preset in the
+environment, so the runtime assignment wins on this machine.
+
+### Third-pass unverified (plainly)
+
+- The page was still **not opened in a real browser**. Rendering,
+  `file://` opening in a browser, real input events, the offline
+  font fallback, and mobile layout remain unverified. Serving was
+  verified over HTTP only; logic was verified in Node against a
+  DOM stub and in the cross-zone probes above (all under Node/V8).
+- Zones probed at app level: America/New_York, America/Havana,
+  America/Santiago, America/Asuncion (no 2025 transitions),
+  America/St_Johns, Asia/Beirut, Australia/Lord_Howe,
+  Europe/London, Pacific/Apia (no 2025 transitions), and
+  Pacific/Chatham. Other zones and years were not exercised.
+- The runtime `process.env.TZ` switch the suite relies on is
+  verified on this Linux machine only. Windows and other
+  platforms were not exercised; on a platform that ignored a
+  runtime TZ change the DST tests would run in the local zone.
+- Node 18 (the README minimum, from `node:test` availability) was
+  not exercised here; only Node v24.21.0 was run.
+- No emulator was started, no network behaviour beyond the local
+  static-serve check was tested, and no git commands were run.
