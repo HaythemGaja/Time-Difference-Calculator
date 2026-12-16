@@ -58,8 +58,10 @@ function loadApp({ throwingStorage = false } = {}) {
     ? { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } }
     : { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) };
 
+  const listeners = {};
   const ctx = vm.createContext({
     document: {
+      addEventListener: (ev, fn) => { listeners[ev] = fn; },
       getElementById: getEl,
       createElement: () => makeElement(),
       querySelectorAll: sel => (sel.includes('theme-switcher') ? buttons : []),
@@ -80,7 +82,7 @@ function loadApp({ throwingStorage = false } = {}) {
     getEl('endDate' + row).value = ed;
   }
   const out = (row, id) => String(getEl(id + row).innerText);
-  return { ctx, getEl, buttons, documentElement, storage, appendedRows, setupRow, out };
+  return { ctx, getEl, buttons, documentElement, storage, appendedRows, setupRow, out, listeners };
 }
 
 test('date validation rejects impossible calendar dates', () => {
@@ -376,6 +378,23 @@ test('Y-M uses entered wall times when the end falls in the DST gap', () => {
   setupRow(2, { st: '0230', et: '0230', sd: '09Feb25', ed: '09Mar25' });
   ctx.calculateTime(2);
   assert.equal(out(2, 'totalMonths'), '1');
+});
+
+test('init runs on DOMContentLoaded (not window load): theme plus ten rows', () => {
+  const { listeners, appendedRows } = loadApp();
+  assert.equal(typeof listeners.DOMContentLoaded, 'function');
+  assert.equal(html.includes('window.onload'), false);
+  assert.equal(appendedRows.length, 0);
+  listeners.DOMContentLoaded();
+  assert.equal(appendedRows.length, 10);
+});
+
+test('font request carries only the weights the page uses (400 and 500, no 700)', () => {
+  assert.equal(html.includes('wght@400;500;700'), false);
+  assert.equal(html.includes('wght@400;500&display=swap'), true);
+  // No CSS rule asks for 700 (explicit weights are 500; body text is the 400 default).
+  const weights = [...html.matchAll(/font-weight:\s*(\d+)/g)].map(m => m[1]);
+  assert.deepEqual([...new Set(weights)], ['500']);
 });
 
 test('README documents how to open the app and run the tests', () => {

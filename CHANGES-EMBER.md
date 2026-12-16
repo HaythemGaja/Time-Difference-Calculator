@@ -491,3 +491,234 @@ environment, so the runtime assignment wins on this machine.
   not exercised here; only Node v24.21.0 was run.
 - No emulator was started, no network behaviour beyond the local
   static-serve check was tested, and no git commands were run.
+
+## Fourth pass (performance and accessibility only)
+
+Scope: `index.html` (two lines), the test harness stub plus two tests,
+and this log. Passes 1-3 fixes and owner decisions were not redone.
+Bar for this pass: only measurable waste a user could hit, or controls
+a user cannot reach or perceive. Everything below that bar is listed
+as found-not-fixed with its measurement, not padded into the tree.
+Evidence this pass is new: the page was driven in headless Chrome
+158 (CDP) in addition to the Node stub — real keyboard Tab order,
+focus-ring screenshots, computed styles and sizes, the accessibility
+tree, resource/paint/layout-shift timing, and throttled and
+unthrottled loads. Probe scripts and screenshots were kept outside
+the tree (`/tmp/pass4_*`, `~/.cache/pass4tmp/`).
+
+### Fix 1. Rows were inserted at `window.onload`, shifting the painted page
+
+- Before: init (theme plus the first 10 rows) ran in `window.onload`,
+  which waits for the render-blocking Google Fonts stylesheet and
+  its font files. Chrome painted the header-only table first, then
+  the rows inserted and widened the columns and pushed the Add Row
+  container down. Measured layout shift (CLS): `0.0871` in two runs
+  (one throttled to 400kbps/150ms, one unthrottled; identical value,
+  sources DIV + TH cells), and a further unthrottled run also
+  shifted after first paint (0.0031 + 0.0231 seen before truncation).
+  Timings that run: DOMContentLoaded 469ms, load 505ms, first paint
+  500ms, shift at 533ms.
+- Fix: init now runs on `DOMContentLoaded` instead of `window.onload`
+  (one line changed at each end of the same handler body). The
+  script is a synchronous inline script in `<head>`, so the listener
+  is always registered before the event can fire. Final content and
+  layout are unchanged; rows and theme are simply in place before
+  first paint.
+- After: same Chrome probe reads `cls: 0`, no layout-shift entries,
+  10 rows present, and the accessibility tree and tab order are
+  unchanged (161 structural nodes; Tab reaches Add Row at step 54).
+  This also applies the stored/auto theme at DOMContentLoaded rather
+  than load, narrowing (not eliminating) the pass-1 unthemed-flash
+  window; auto is still evaluated once, with no timer added.
+
+### Fix 2. Font request carried a weight the page never uses
+
+- Before: the CSS2 URL requested Roboto `400;500;700`. The only
+  explicit `font-weight` values in the stylesheet are five `500`s;
+  all other text uses the 400 default. Chrome's `document.fonts`
+  showed the nine `700` faces `unloaded` (never fetched), while the
+  font stylesheet measured 16,698 bytes decoded / 1,974 bytes
+  transferred (resource timing, two runs identical).
+- Fix: the URL now requests `wght@400;500`. Nothing visible or
+  behavioural changes: no glyph was ever rendered at 700.
+- After: font stylesheet 11,132 bytes decoded (-5,566, -33%) and
+  1,891 bytes transferred (-83). Plainly: the wire saving in this
+  environment is small because Brotli compresses the repeated
+  `@font-face` rules well; the saving is in decoded CSS the browser
+  must parse in the render-blocking path. The revert is one token
+  if the owner prefers to keep 700 for future bold text.
+
+### Found, not fixed — performance (measured, below the bar)
+
+1. **Duplicate date construction per calculation.** An instrumented
+   stub counted 4 `parseEnteredDate` constructions (2 dates x 2
+   blocks) and 17 `getElementById` lookups per dated
+   `calculateTime`. In Chrome, 2,000 dated calculations took
+   29.1ms (15us each, one row per keystroke), so reusing the first
+   block's Dates would save low microseconds per keystroke — under
+   0.1% of a frame. Mechanism to fix later, if wanted: hoist the
+   two Dates above the Y-M block and reuse them in the D-H-M block.
+   The per-call `daysInMonth` object in `isValidDateString` is the
+   same class of sub-microsecond allocation. Not changed: padding.
+2. **Google Fonts is the only external fetch and the largest load
+   item.** Font CSS durations across runs were 159-317ms (the rest
+   of the page is one 23.4KB file, 4,847 bytes gzipped, no images).
+   `display=swap` and both `preconnect` hints are already present.
+   Removing the font or inlining it would change visible rendering
+   or bloat the single file — an owner decision, not taken here.
+   In this environment the woff2 files themselves failed with SSL
+   errors (see unverified), so healthy-network font-file timing was
+   not measured.
+3. **Add Row is unbounded.** 50 `addRow()` calls took 6.5ms in
+   Chrome (130us per row); 60 rows probed fine (304 named controls
+   in the accessibility tree). Each keystroke still recalculates
+   only its own row, so growth cost is linear in rows the user
+   chose to add. No cap was added (a product decision).
+
+### Found, not fixed — accessibility (measured, below the bar)
+
+1. **Input/table border contrast is under 3:1.** Computed WCAG
+   ratios: light `--border-color #cccccc` on `#f8f9fa` = 1.52:1;
+   dark `#45474a` on `#1a1c1e` = 1.83:1 (similar against the surface
+   colours). If the border is treated as the essential identifier
+   of an input (WCAG 1.4.11), this fails 3:1. In the screenshots
+   the fields are still discernible from their fill difference,
+   placeholders, and table cells, and the focus ring is strong
+   (below). Darkening every border is a visible design-token
+   change, so it is left to the owner; the target if taken is at
+   least 3:1 against the adjacent background in both themes.
+2. **Results have no live region.** There is no `aria-live`
+   anywhere (count 0). Results are cell content, reachable by
+   browsing the table (accessibility tree: heading named, every
+   column header named including the group headers, 161 structural
+   nodes at 10 rows), but a screen-reader user typing gets no
+   automatic announcement of the new values. Per-row live regions
+   (7 per row, unlimited rows, announcing on every keystroke) vs a
+   single summary region is a behaviour decision, and no screen
+   reader was available here to verify announcement behaviour.
+3. **No explicit table semantics beyond the native elements.** No
+   `scope=` attributes, no `<caption>` (accessibility-tree table
+   name is empty), and the theme-switcher `<div>` has no group
+   label or role. Chrome still exposes every header and control
+   with correct names (54 named interactive nodes at load), so no
+   failure was demonstrated; adding scope/caption/group attributes
+   without a failing case was judged below the bar.
+4. **No `prefers-reduced-motion` handling — but nothing moves.**
+   With reduced motion emulated (`matchMedia` true), transitions
+   still run (inputs `all 0.2s`, body `0.3s`). Every transition in
+   the page animates only colour, border, background, or
+   box-shadow; there is no transform, translation, or animation.
+   No motion hazard was identified and no AA criterion fails on
+   colour-only fades, so no media query was added.
+5. **Narrow viewports need horizontal scrolling to the results.**
+   CSS-derived minimum table width is roughly 940-1000px (five
+   inputs at `min-width: 80px` plus cell padding, seven result
+   columns; measured table width 1,009px at a 1,045px layout width,
+   1,208px at 1280px). Below that the page scrolls sideways; the
+   controls remain reachable, data tables are exempt from WCAG
+   1.4.10 reflow, and an overflow wrapper would be a layout change
+   outside this pass. The rendered 375px measurement is unverified
+   (see below).
+6. **Date placeholders clip at desktop width.** In the 1280px dark
+   screenshot the placeholder reads `DDMMM or DE...` inside its
+   column. Typed values fit and the full format is in every
+   `aria-label`; fixing the clipping is a visible layout change.
+7. **Number-input spinner buttons are CSS-hidden** (pre-existing,
+   `appearance: none` rules). The field remains fully operable by
+   typing and arrow keys, and the accessibility tree exposes it as
+   a named spinbutton. Restoring spinners would change the field's
+   appearance and behaviour — an owner decision.
+
+### Restated as correct (new evidence this pass)
+
+- **Every control is reachable and named.** At load: 54 controls
+  (4 buttons + 50 inputs), all `tabIndex` 0, none disabled, every
+  input has an `aria-label`, every button has visible text. The
+  Chrome accessibility tree lists 54 named interactive nodes with
+  the expected names, and real Tab order runs theme buttons, then
+  each row's inputs left-to-right, with Add Row last (tab 54).
+- **Keyboard focus is visible in both themes.** Inputs show the
+  authored 2px primary/error shadow (contrast 6.08-8.73:1 against
+  adjacent backgrounds). Buttons rely on the UA `auto` outline:
+  computed style reports `rgb(16,16,16)`, but screenshots at the
+  actual focused elements show Chrome painting a contrasting ring
+  (white on dark around the Light button and Add Row; black on
+  light). A computed-style-only reading would have produced a
+  false defect here; the screenshots are the deciding evidence.
+  Chrome 158 only — other engines' default rings unverified.
+- **All text contrast passes WCAG AA.** Computed for every
+  text/background pair in both themes: the lowest ratios are the
+  secondary text on breakdown tints in light theme at 4.64:1;
+  body text 16.21:1 (light) / 13.22:1 (dark). Zoom is not disabled
+  (no `user-scalable`/`maximum-scale` in the viewport meta).
+- **Target sizes pass WCAG 2.5.8 (24px minimum).** Rendered in
+  Chrome: theme buttons 62x32px, inputs 34px high, Add Row
+  113x42px.
+- **Real input events compute correctly in Chrome** (previously
+  stub-only): dispatching `input` events for 0900->1030 with
+  1 diff-day gave 25 total hours; adding 09Mar25->10Mar25 under
+  America/Indianapolis gave 1 day, 1:30, 25 total hours (23-hour
+  DST day plus the entered times).
+- **Page weight:** one file, now 23,387 bytes (4,847 bytes before
+  this pass gzipped; the DOMContentLoaded line is longer than the
+  `window.onload` line it replaces), no images, no other requests
+  besides the font stylesheet, per-calculation cost 15us in Chrome.
+
+## Fourth-pass tests
+
+The harness stub was extended with an `addEventListener` capture on
+its document object (the script now registers its init handler
+there; earlier stub extensions set the precedent). Two tests added
+(30 total): init registers on `DOMContentLoaded` (and `window.onload`
+is gone), and firing it applies the theme and adds ten rows; the
+font URL requests only `wght@400;500` with no `700` anywhere in the
+request, and no CSS rule asks for weight 700. Before the fixes the
+suite read `tests 30, pass 28, fail 2` (exactly the two new tests).
+
+Run from the repo root (`Time-Difference-Calculator/`):
+
+```
+node --test tests/calculator.test.mjs
+```
+
+Exact result on this machine (Node v24.21.0), in the tree and in a
+clean copy under `~/.cache/pass4clean` alike:
+
+```
+tests 30
+pass 30
+fail 0
+skipped 0
+```
+
+There is still no build command: the app is one static HTML file.
+After the fixes, the Chrome probe was re-run: CLS 0 with no shift
+entries (was 0.0871), font stylesheet 11,132 bytes decoded (was
+16,698), tab order and focus rendering unchanged.
+
+## Fourth-pass unverified (plainly)
+
+- **Only Chrome 158 (headless, via CDP) and the Node stub were
+  exercised.** No screen reader was used (accessibility-tree and
+  screenshot evidence only; announcement and header-association
+  behaviour unverified), and Firefox/Safari focus rings and
+  rendering are unverified. The first Chrome attempts crashed on
+  `/tmp` disk-quota errors when writing the browser profile; the
+  successful runs used a profile under `~/.cache`.
+- **The Roboto woff2 files did not load in the Chrome probes**
+  (SSL handshake errors to `fonts.gstatic.com` in this
+  environment; `document.fonts` statuses `error`/`unloaded`), so
+  screenshots render in the fallback sans-serif and healthy-network
+  font timing is unmeasured. A plain `curl` of the CSS2 URL with a
+  generic user agent returned HTTP 200 (768 bytes, a different
+  response than Chrome's 16,698-byte decoded stylesheet).
+- **Narrow-viewport rendering is unverified.** The 375px device
+  emulation reported `innerWidth` 1045 instead of 375, so the
+  mobile screenshot does not prove the 375px layout; the overflow
+  finding rests on CSS minima and the measured table widths.
+- **Timings are few cold-profile headless samples** and vary run to
+  run (DOMContentLoaded 194-680ms across probes); the CLS values
+  (0.0871 twice before, 0 after) and byte counts were stable, the
+  millisecond timings were not treated as exact.
+- No emulator was started, no git commands were run, and nothing
+  was committed.
